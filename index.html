@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Fleet Space Optimizer — Ambatublow</title>
+    <title>Fleet Space Optimizer</title>
     <style>
     :root {
         --bg: #0e1418;
@@ -107,15 +107,20 @@
     }
 
     /* Daftar armada */
-    .fleet-list { max-height:220px; overflow-y:auto; margin-top:4px; }
+    .fleet-list { max-height:260px; overflow-y:auto; margin-top:4px; }
     .fleet-item {
-        display:flex; align-items:center; gap:10px;
+        display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px;
         background:var(--panel2); border:1px solid var(--line);
         border-radius:6px; padding:9px 10px; margin-bottom:6px;
-        cursor:pointer; transition: border-color .15s;
+        transition: border-color .15s;
     }
     .fleet-item:hover { border-color:var(--amber); }
+    .fleet-item-main {
+        display:flex; align-items:center; gap:10px; flex:1 1 auto; min-width:140px;
+        cursor:pointer;
+    }
     .fleet-item input[type=checkbox] { accent-color:var(--amber); width:15px; height:15px; flex-shrink:0; }
+    .fleet-item input[type=checkbox]:disabled { opacity:.4; cursor:not-allowed; }
     .fleet-info { flex:1; min-width:0; }
     .fleet-info b { font-size:13px; display:block; }
     .fleet-info small { font-size:10px; color:var(--dim); }
@@ -124,16 +129,24 @@
         font-size:13px; padding:4px 6px; border-radius:4px; flex-shrink:0;
     }
     .fleet-del:hover { color:var(--red); background:#2a1a1a; }
-    .fleet-item.unavail { opacity:.45; }
+    .fleet-item.unavail { opacity:.55; }
     .fleet-item.unavail:hover { border-color:var(--line); }
-    .fleet-avail {
-        background:none; border:1px solid var(--line); border-radius:10px;
-        font-size:9px; padding:3px 7px; cursor:pointer; flex-shrink:0;
-        font-weight:700; letter-spacing:.3px;
+    .fleet-avail-qty {
+        display:flex; align-items:center; gap:6px; flex:0 0 auto;
+        margin-left:25px; /* sejajar dengan fleet-info, di bawah checkbox */
     }
-    .fleet-avail.on { color:var(--green); border-color:#1f5345; }
-    .fleet-avail.off { color:var(--dim); }
-    .fleet-avail:hover { border-color:var(--amber); }
+    .avail-label {
+        font-size:9px; font-weight:700; letter-spacing:.3px; color:var(--green);
+        background:rgba(70,209,126,.12); border:1px solid #1f5345;
+        border-radius:10px; padding:3px 8px;
+    }
+    .avail-input {
+        width:48px; background:var(--panel); border:1px solid var(--line);
+        color:var(--ink); font-size:12px; text-align:center;
+        border-radius:5px; padding:3px 2px;
+    }
+    .avail-input:focus { outline:none; border-color:var(--amber); }
+    .avail-of { font-size:10px; color:var(--dim); }
     .fleet-empty {
         text-align:center; font-size:12px; color:var(--dim);
         padding:16px 8px; line-height:1.6;
@@ -438,18 +451,22 @@
             </div>
         </div>
         <div class="field">
-            <label>Kapasitas berat maks (kg) — opsional</label>
+            <label>Kapasitas berat maks (kg)</label>
             <input type="number" id="inB" placeholder="cth: 2000" min="1">
         </div>
         <div class="field">
             <label>Biaya operasional per trip (Rp)</label>
             <input type="number" id="inBiaya" placeholder="cth: 400000" min="1">
         </div>
+        <div class="field">
+            <label>Jumlah truk yang dimiliki (unit)</label>
+            <input type="number" id="inJumlah" placeholder="cth: 5" min="1">
+        </div>
         <button class="btn small ghost" id="btnSimpanArmada">＋ Simpan Armada</button>
 
         <div class="divider"></div>
 
-        <div class="label">3 · Pilih Armada (bebas, boleh semua)</div>
+        <div class="label">3 · Pilih Armada</div>
         <div class="fleet-list" id="daftarArmada"></div>
 
         <div class="divider"></div>
@@ -458,7 +475,7 @@
 
         <div class="info-box" id="infoBox">
         Upload CSV barang, pilih armada, lalu klik <b>Optimalkan Muatan</b>.<br>
-        Centang armada yang mau dipakai (boleh semua). Sistem otomatis menghitung <b>berapa truk dibutuhkan</b> dan memilih <b>rencana termurah</b> — termasuk campuran (mis. 2 besar + 1 kecil untuk sisa).
+        Centang armada yang mau dipakai. Sistem otomatis menghitung <b>berapa truk dibutuhkan</b> dan memilih <b>rencana termurah</b> — termasuk campuran.
         </div>
     </div>
 

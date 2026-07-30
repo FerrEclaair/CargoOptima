@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Fleet Space Optimizer</title>
+    <title>Fleet Space Optimizer — Ambatublow</title>
     <style>
     :root {
         --bg: #0e1418;
@@ -223,6 +223,15 @@
         display:flex; flex-direction:column; overflow:hidden;
         min-height:0;                     /* izinkan anak flex menyusut sesuai baris */
     }
+    .mini-more {
+        display:flex; align-items:center; justify-content:center;
+        border-style:dashed !important;
+    }
+    .mini-more-text {
+        text-align:center; font-size:11px; font-weight:700; color:var(--amber);
+        line-height:1.5;
+    }
+    .mini-more-text small { font-weight:400; color:var(--dim); font-size:9px; }
     .mini-label {
         font-size:10px; color:var(--dim); padding:5px 8px;
         border-bottom:1px solid var(--line); font-weight:600; flex:0 0 auto;
@@ -414,9 +423,8 @@
         <div class="brand">
         <span class="tag">Fleet Optimizer</span>
         <h1>3D Bin Packing Engine</h1>
-        <span class="sub">· Tim Ambatublow</span>
         </div>
-        <div class="case">AI Open Innovation Challenge 2026 — <b>Case 2: Smart Logistics · PT Kawan Lama</b></div>
+        <div class="case">Smart Logistics</b></div>
     </header>
 
     <!-- KIRI -->
@@ -451,7 +459,7 @@
             </div>
         </div>
         <div class="field">
-            <label>Kapasitas berat maks (kg)</label>
+            <label>Kapasitas berat maks (kg) — opsional</label>
             <input type="number" id="inB" placeholder="cth: 2000" min="1">
         </div>
         <div class="field">
@@ -475,7 +483,7 @@
 
         <div class="info-box" id="infoBox">
         Upload CSV barang, pilih armada, lalu klik <b>Optimalkan Muatan</b>.<br>
-        Centang armada yang mau dipakai. Sistem otomatis menghitung <b>berapa truk dibutuhkan</b> dan memilih <b>rencana termurah</b> — termasuk campuran.
+        Centang armada yang mau dipakai (boleh semua). Sistem otomatis menghitung <b>berapa truk dibutuhkan</b> dan memilih <b>rencana termurah</b>.
         </div>
     </div>
 

@@ -1,3 +1,11 @@
+// ============================================================
+// FLEET SPACE OPTIMIZER — Tim Ambatublow
+// Fitur: CSV manifest, armada custom tersimpan, mode komparasi
+// ============================================================
+
+// ------------------------------------------------------------
+// 1. WARNA — palet 16 warna yang benar-benar berbeda
+// ------------------------------------------------------------
 const PALETTE = [
   '#e6194b', // merah
   '#3cb44b', // hijau
@@ -16,7 +24,7 @@ const PALETTE = [
   '#800000', // maroon
   '#aaffc3', // mint
 ];
-const warnaMap = {};
+const warnaMap = {}; // nama barang -> index palet
 let warnaCounter = 0;
 function warnaUntuk(nama) {
   if (!(nama in warnaMap)) {
@@ -28,6 +36,9 @@ function warnaUntuk(nama) {
 
 const BIAYA_PER_RUTE = 350000;
 
+// ------------------------------------------------------------
+// 2. ARMADA — disimpan permanen di localStorage
+// ------------------------------------------------------------
 const FLEET_KEY = 'fleet_db_v3';
 
 function loadFleets() {
@@ -37,7 +48,8 @@ function loadFleets() {
       const arr = JSON.parse(raw);
       arr.forEach(f => {
         if (f.jumlahDimiliki === undefined) {
-          f.jumlahDimiliki = 99;
+          // migrasi dari skema lama (tersedia boolean, tanpa kuota jumlah)
+          f.jumlahDimiliki = 99; // dianggap "tak terbatas" seperti perilaku lama
           f.jumlahAvail = f.tersedia === false ? 0 : 99;
           delete f.tersedia;
         }
@@ -345,55 +357,228 @@ function alokasikanDenganStrategi(mf, poolKuota, urutkanFn) {
   return { trips, kuotaHabisSisa: sisaBarang };
 }
 
+// Alokasikan barang ke KOMBINASI unit truk yang sudah ditentukan jumlahnya.
+// kombinasi: array [{fleet, jumlah}]. Truk besar dipakai lebih dulu supaya
+// barang berdimensi besar mendapat tempat sebelum ruang terpakai barang kecil.
+function alokasiKeKombinasi(mf, kombinasi) {
+  const units = [];
+  for (const k of kombinasi) {
+    for (let i = 0; i < k.jumlah; i++) units.push(k.fleet);
+  }
+  units.sort((a,b) => (b.length*b.width*b.height) - (a.length*a.width*a.height));
+
+  const trips = [];
+  let sisa = mf.slice();
+  for (const f of units) {
+    if (sisa.length === 0) break;
+    const { res, muat, sisa: sisaBaru } = packSatuTruk(sisa, f, true);
+    if (muat.length === 0) continue; // truk ini tak memuat apa pun dari sisa
+    trips.push({ fleet: f, res, jumlahBarang: muat.length, barang: muat });
+    sisa = sisaBaru;
+  }
+  return { trips, sisa };
+}
+
+// Enumerasi semua kombinasi jumlah truk dalam batas kuota, lalu saring yang
+// secara kapasitas MUNGKIN memuat semua barang. Hasil: daftar kombinasi kandidat
+// (belum diuji packing) terurut dari biaya termurah.
+// fillEstimasi = perkiraan efisiensi packing nyata (ruang tak pernah terisi 100%).
+function enumerasiKombinasi(poolValid, volButuh, beratButuh, fillEstimasi) {
+  const volEfektifButuh = volButuh / fillEstimasi; // kapasitas kotor yang diperlukan
+
+  // Batas atas jumlah tiap armada: tidak perlu lebih dari yang sanggup
+  // memuat seluruh volume sendirian (+2 sebagai kelonggaran packing).
+  const batas = poolValid.map(f => {
+    const vol = f.length * f.width * f.height;
+    const perluSendiri = Math.ceil(volEfektifButuh / vol) + 2;
+    return Math.min(f.jumlahAvail, Math.max(1, perluSendiri));
+  });
+
+  // Guard: kalau ruang enumerasi terlalu besar, perkecil batas secara bertahap.
+  let totalRuang = batas.reduce((s,b) => s*(b+1), 1);
+  while (totalRuang > 60000) {
+    const idxMax = batas.indexOf(Math.max(...batas));
+    if (batas[idxMax] <= 1) break;
+    batas[idxMax] = Math.floor(batas[idxMax] * 0.7);
+    totalRuang = batas.reduce((s,b) => s*(b+1), 1);
+  }
+
+  const hasil = [];
+  const n = poolValid.length;
+  const counts = new Array(n).fill(0);
+
+  function rekursi(i) {
+    if (hasil.length > 4000) return; // pengaman
+    if (i === n) {
+      const totalTruk = counts.reduce((a,b)=>a+b, 0);
+      if (totalTruk === 0) return;
+      let kapVol = 0, kapBerat = 0, biaya = 0;
+      for (let j = 0; j < n; j++) {
+        const f = poolValid[j];
+        kapVol   += counts[j] * f.length * f.width * f.height;
+        kapBerat += counts[j] * (f.max_weight || Infinity);
+        biaya    += counts[j] * (f.biaya || 0);
+      }
+      // Kapasitas kotor harus cukup setelah memperhitungkan efisiensi packing.
+      if (kapVol < volEfektifButuh || kapBerat < beratButuh) return;
+      hasil.push({ counts: counts.slice(), biaya, totalTruk, kapVol });
+      return;
+    }
+    for (let c = 0; c <= batas[i]; c++) {
+      counts[i] = c;
+      rekursi(i + 1);
+    }
+    counts[i] = 0;
+  }
+  rekursi(0);
+
+  // Urutkan dari biaya termurah. TIDAK memakai penyaringan dominasi Pareto,
+  // karena kombinasi yang lebih kecil belum tentu benar-benar sanggup memuat
+  // semua barang — kelayakannya baru diketahui setelah diuji packing.
+  hasil.sort((a,b) => a.biaya - b.biaya || a.totalTruk - b.totalTruk);
+  return hasil.slice(0, 60);
+}
+
 function cariKombinasiOptimal(mf, fleets) {
   // Hanya armada dengan kuota tersedia (>0) yang layak dipakai.
   const poolValid = fleets.filter(f => (f.jumlahAvail||0) > 0);
 
   // Sisihkan barang yang MUSTAHIL muat di armada manapun (dimensi/berat) —
-  // ini beda dari "kehabisan kuota" (barangnya sebenarnya muat, tapi stoknya habis).
+  // ini beda dari "kehabisan kuota" (barangnya muat, tapi stok truknya habis).
   const mustahil = mf.filter(m => !poolValid.some(f => barangMuatDiArmada(m, f)));
   const bisaUkuran = mf.filter(m => poolValid.some(f => barangMuatDiArmada(m, f)));
   if (poolValid.length === 0 || bisaUkuran.length === 0) return null;
 
-  const strategiList = [
-    { label: 'Termurah', urut: urutTermurah },
-    { label: 'Truk Tersedikit', urut: urutSedikitTruk },
-  ];
+  const volButuh   = bisaUkuran.reduce((s,m) => s + m.length*m.width*m.height, 0);
+  const beratButuh = bisaUkuran.reduce((s,m) => s + m.weight, 0);
+
+  // Ukur efisiensi packing nyata: coba isi satu truk terbesar, lihat fill rate
+  // yang tercapai. Dipakai sebagai dasar menghitung kapasitas yang dibutuhkan.
+  const terbesar = poolValid.reduce((a,b) =>
+    (a.length*a.width*a.height) >= (b.length*b.width*b.height) ? a : b);
+  let fillEstimasi = 0.80;
+  try {
+    const uji = packItemsCepat(bisaUkuran, terbesar);
+    if (uji && uji.fill > 30) fillEstimasi = Math.min(0.92, uji.fill / 100);
+  } catch (e) {}
 
   const kandidat = [];
-  for (const strat of strategiList) {
-    const poolKuota = poolValid.map(f => ({ fleet: f, sisa: f.jumlahAvail }));
-    const hasil = alokasikanDenganStrategi(bisaUkuran, poolKuota, strat.urut);
-    if (hasil.trips.length === 0) continue;
+  const MAKS_UJI = 22;      // batas kombinasi yang benar-benar diuji packing
+  const MAKS_SUKSES = 6;    // cukup tampilkan beberapa opsi valid termurah
 
+  // Coba beberapa tingkat asumsi efisiensi. Kalau asumsi terlalu optimis
+  // (kombinasi kekecilan), turunkan supaya kombinasi berkapasitas lebih besar ikut diuji.
+  const faktorCoba = [fillEstimasi, fillEstimasi * 0.88, fillEstimasi * 0.75];
+  const sudahDiuji = new Set();
+  let diuji = 0;
+
+  for (const faktor of faktorCoba) {
+    const sukses = kandidat.filter(x => (x.tidakTerangkut.length - mustahil.length) === 0).length;
+    if (sukses >= MAKS_SUKSES || diuji >= MAKS_UJI) break;
+
+    const kombinasiKandidat = enumerasiKombinasi(poolValid, volButuh, beratButuh, faktor);
+    for (const kk of kombinasiKandidat) {
+      if (diuji >= MAKS_UJI) break;
+      const kunci = kk.counts.join(',');
+      if (sudahDiuji.has(kunci)) continue;
+      sudahDiuji.add(kunci);
+
+      const kombinasi = poolValid
+        .map((f,i) => ({ fleet: f, jumlah: kk.counts[i] }))
+        .filter(x => x.jumlah > 0);
+      const hasil = alokasiKeKombinasi(bisaUkuran, kombinasi);
+      diuji++;
+      if (hasil.trips.length === 0) continue;
+
+      const hitung = {};
+      hasil.trips.forEach(t => hitung[t.fleet.nama] = (hitung[t.fleet.nama]||0) + 1);
+      const labelTruk = Object.entries(hitung).map(([n,c]) => `${c}× ${n}`).join(' + ');
+      const k = bungkusKandidat(labelTruk, hasil.trips);
+      k.tidakTerangkut = mustahil.concat(hasil.sisa || []);
+      k.kuotaHabis = (hasil.sisa || []).length > 0;
+      k.strategi = [];
+      kandidat.push(k);
+
+      const suksesKini = kandidat.filter(x => (x.tidakTerangkut.length - mustahil.length) === 0).length;
+      if (suksesKini >= MAKS_SUKSES) break;
+    }
+  }
+
+  // JAMINAN DAYA ANGKUT: uji juga kombinasi memakai SELURUH kuota tersedia.
+  // Truk yang akhirnya tidak terisi otomatis tidak dihitung, jadi biayanya tetap
+  // mencerminkan pemakaian nyata. Ini memastikan sistem selalu menemukan opsi
+  // dengan daya angkut maksimum, meski kombinasi hemat gagal memuat semuanya.
+  const belumLengkap = !kandidat.some(x => (x.tidakTerangkut.length - mustahil.length) === 0);
+  if (belumLengkap) {
+    for (const urut of [urutSedikitTruk, urutTermurah]) {
+      const poolKuota = poolValid.map(f => ({ fleet: f, sisa: f.jumlahAvail }));
+      const hasil = alokasikanDenganStrategi(bisaUkuran, poolKuota, urut);
+      if (hasil.trips.length === 0) continue;
+      const hitung = {};
+      hasil.trips.forEach(t => hitung[t.fleet.nama] = (hitung[t.fleet.nama]||0) + 1);
+      const labelTruk = Object.entries(hitung).map(([n,c]) => `${c}× ${n}`).join(' + ');
+      const k = bungkusKandidat(labelTruk, hasil.trips);
+      k.tidakTerangkut = mustahil.concat(hasil.kuotaHabisSisa || []);
+      k.kuotaHabis = (hasil.kuotaHabisSisa || []).length > 0;
+      k.strategi = [];
+      kandidat.push(k);
+    }
+  }
+
+  // Kalau ADA kombinasi yang memuat semua barang, buang yang menyisakan barang —
+  // opsi yang tidak menuntaskan muatan tidak berguna untuk dibandingkan.
+  const adaLengkap = kandidat.some(k => (k.tidakTerangkut.length - mustahil.length) === 0);
+  const kandidatTerpakai = adaLengkap
+    ? kandidat.filter(k => (k.tidakTerangkut.length - mustahil.length) === 0)
+    : kandidat;
+
+  // Cadangan: kalau enumerasi tak menghasilkan apa pun (mis. kapasitas total
+  // memang kurang), pakai alokasi greedy memakai SELURUH kuota yang ada.
+  if (kandidatTerpakai.length === 0) {
+    const poolKuota = poolValid.map(f => ({ fleet: f, sisa: f.jumlahAvail }));
+    const hasil = alokasikanDenganStrategi(bisaUkuran, poolKuota, urutTermurah);
+    if (hasil.trips.length === 0) return null;
     const hitung = {};
     hasil.trips.forEach(t => hitung[t.fleet.nama] = (hitung[t.fleet.nama]||0) + 1);
-    const labelTruk = Object.entries(hitung).map(([n,c]) => `${c}× ${n}`).join(' + ');
-    const k = bungkusKandidat(labelTruk, hasil.trips);
-    k.strategi = [strat.label];
+    const k = bungkusKandidat(Object.entries(hitung).map(([n,c]) => `${c}× ${n}`).join(' + '), hasil.trips);
     k.tidakTerangkut = mustahil.concat(hasil.kuotaHabisSisa || []);
-    k.kuotaHabis = (hasil.kuotaHabisSisa || []).length > 0; // beda pesan: kuota habis vs kebesaran
-    kandidat.push(k);
+    k.kuotaHabis = (hasil.kuotaHabisSisa || []).length > 0;
+    k.strategi = [];
+    kandidatTerpakai.push(k);
   }
-  if (kandidat.length === 0) return null;
 
-  // Urutkan: paling banyak terangkut dulu, baru termurah, baru fill tertinggi.
-  kandidat.sort((a,b) =>
+  // Urutkan: paling banyak terangkut dulu, lalu termurah, lalu truk paling sedikit.
+  kandidatTerpakai.sort((a,b) =>
     a.tidakTerangkut.length - b.tidakTerangkut.length ||
     a.totalBiaya - b.totalBiaya ||
+    a.totalTruk - b.totalTruk ||
     b.fillRata - a.fillRata);
 
-  // Dedup: kalau 2 strategi menghasilkan rencana IDENTIK, gabung labelnya jadi 1 card.
-  const unik = [];
-  const seen = new Map();
-  for (const k of kandidat) {
-    const key = k.totalBiaya + '|' + k.tidakTerangkut.length + '|' + k.trips.map(t=>t.fleet.nama).sort().join(',');
-    if (seen.has(key)) {
-      seen.get(key).strategi.push(...k.strategi);
-    } else {
-      seen.set(key, k);
-      unik.push(k);
+  // Buang kombinasi dengan komposisi truk & biaya yang sama — simpan yang
+  // hasilnya paling baik (paling sedikit barang tersisa, lalu fill tertinggi).
+  const petaUnik = new Map();
+  for (const k of kandidatTerpakai) {
+    const key = k.totalBiaya + '|' + k.trips.map(t=>t.fleet.nama).sort().join(',');
+    const lama = petaUnik.get(key);
+    if (!lama ||
+        k.tidakTerangkut.length < lama.tidakTerangkut.length ||
+        (k.tidakTerangkut.length === lama.tidakTerangkut.length && k.fillRata > lama.fillRata)) {
+      petaUnik.set(key, k);
     }
+  }
+  const unik = [...petaUnik.values()].sort((a,b) =>
+    a.tidakTerangkut.length - b.tidakTerangkut.length ||
+    a.totalBiaya - b.totalBiaya ||
+    a.totalTruk - b.totalTruk ||
+    b.fillRata - a.fillRata);
+
+  // Tandai keunggulan tiap opsi supaya mudah dibaca pengguna.
+  if (unik.length) {
+    unik[0].strategi.push('Termurah');
+    const idxSedikit = unik.reduce((best,k,i,arr) => k.totalTruk < arr[best].totalTruk ? i : best, 0);
+    if (idxSedikit !== 0) unik[idxSedikit].strategi.push('Truk Tersedikit');
+    const idxFill = unik.reduce((best,k,i,arr) => k.fillRata > arr[best].fillRata ? i : best, 0);
+    if (idxFill !== 0 && idxFill !== idxSedikit) unik[idxFill].strategi.push('Fill Tertinggi');
   }
   return unik;
 }
@@ -1124,23 +1309,28 @@ function tampilkanKomparasiRencana() {
   komboKandidat.forEach((rencana, idx) => {
     const card = document.createElement('div');
     card.className = 'viz-card rencana-card clickable' + (idx===idxRekomendasi ? ' selected' : '');
-    const stratLabel = (rencana.strategi||[]).join(' & ');
+    const tags = (rencana.strategi||[]).map(t =>
+      `<span class="badge-rec">${t === 'Termurah' ? '★ ' : ''}${t.toUpperCase()}</span>`).join(' ');
     card.innerHTML = `
       <div class="viz-head">
         <div class="viz-title">
-          ${stratLabel} <span style="color:var(--dim); font-weight:400;">· ${rencana.totalTruk} truk</span>
-          ${idx===idxRekomendasi ? '<span class="badge-rec">★ TERMURAH</span>' : ''}
+          ${rencana.label} ${tags}
         </div>
         <div class="viz-fill good">${rupiah(rencana.totalBiaya)}</div>
       </div>
-      <div class="viz-sub">${rencana.label} · fill rata ${rencana.fillRata}%${(rencana.tidakTerangkut||[]).length ? ` · <span style="color:var(--amber)">${rencana.tidakTerangkut.length} tidak terangkut</span>` : ''}</div>
+      <div class="viz-sub">${rencana.totalTruk} truk · fill rata ${rencana.fillRata}%${(rencana.tidakTerangkut||[]).length ? ` · <span style="color:var(--amber)">${rencana.tidakTerangkut.length} tidak terangkut</span>` : ''}</div>
     `;
     const grid = document.createElement('div');
     grid.className = 'rencana-mini-grid';
     card.appendChild(grid);
     area.appendChild(card);
 
-    rencana.trips.forEach((t,ti) => {
+    // Batasi jumlah mini-visual per kartu: rencana dengan puluhan truk tidak
+    // terbaca kalau semuanya ditampilkan, dan render-nya lambat. Detail lengkap
+    // tetap bisa dilihat setelah kartu diklik (mode fokus dengan navigasi).
+    const MAKS_MINI = 8;
+    const tampil = rencana.trips.slice(0, MAKS_MINI);
+    tampil.forEach((t,ti) => {
       const cell = document.createElement('div');
       cell.className = 'kombo-mini-cell';
       cell.innerHTML = `<div class="mini-label">Truk ${ti+1}: ${t.fleet.nama} · ${t.res.fill}%</div>`;
@@ -1150,6 +1340,13 @@ function tampilkanKomparasiRencana() {
       grid.appendChild(cell);
       buatVizMini(canvas, t.res);
     });
+    if (rencana.trips.length > MAKS_MINI) {
+      const sisaTruk = rencana.trips.length - MAKS_MINI;
+      const more = document.createElement('div');
+      more.className = 'kombo-mini-cell mini-more';
+      more.innerHTML = `<div class="mini-more-text">+${sisaTruk} truk lagi<br><small>klik untuk lihat semua</small></div>`;
+      grid.appendChild(more);
+    }
 
     card.addEventListener('click', () => {
       komboAktif = rencana;
@@ -1167,15 +1364,15 @@ function tampilkanKomparasiRencana() {
     <div class="empty" style="text-align:left; padding:10px 4px;">
       <div style="font-size:13px; color:var(--ink); margin-bottom:12px;">
         <b style="color:var(--amber)">Komparasi ${komboKandidat.length} rencana</b><br>
-        <span style="font-size:12px; color:var(--dim);">Tiap rencana pakai strategi berbeda (termurah / truk tersedikit), dengan kuota armada sesuai jumlah tersedia.</span>
+        <span style="font-size:12px; color:var(--dim);">Semua kombinasi jumlah truk yang mungkin dari armada terpilih, dalam batas kuota tersedia. Diurutkan dari yang paling banyak mengangkut, lalu termurah.</span>
       </div>
       ${komboKandidat.map((k,i)=>`
         <div class="alt-item" style="${i===idxRekomendasi?'border-color:#1f5345;':''}">
           <div class="alt-head">
-            <span>${i===idxRekomendasi?'★ ':''}${(k.strategi||[]).join(' & ')}</span>
+            <span>${i===idxRekomendasi?'★ ':''}${k.label}</span>
             <span class="alt-cost" style="${i===idxRekomendasi?'color:var(--green);':''}">${rupiah(k.totalBiaya)}</span>
           </div>
-          <div class="alt-sub">${k.label} · ${k.totalTruk} truk · fill rata ${k.fillRata}%${i===idxRekomendasi?' · TERMURAH':' · +'+rupiah(k.totalBiaya-rekom.totalBiaya)}</div>
+          <div class="alt-sub">${k.totalTruk} truk · fill rata ${k.fillRata}%${(k.strategi||[]).length?' · '+k.strategi.join(', '):''}${i===idxRekomendasi?'':' · +'+rupiah(k.totalBiaya-rekom.totalBiaya)}</div>
         </div>`).join('')}
       ${(rekom.tidakTerangkut||[]).length ? `
       <div class="insight-row warn-row" style="margin-top:12px; border:1px solid #3a2f10; border-radius:6px; padding:8px;">
@@ -1268,10 +1465,10 @@ function renderKomboInsight() {
       ${alt.map(a=>`
         <div class="alt-item">
           <div class="alt-head">
-            <span>${(a.strategi||[]).join(' & ')} · ${a.totalTruk} truk</span>
+            <span>${a.label}</span>
             <span class="alt-cost">${rupiah(a.totalBiaya)}</span>
           </div>
-          <div class="alt-sub">${a.label} · fill rata ${a.fillRata}% · selisih +${rupiah(a.totalBiaya-rekom.totalBiaya)}</div>
+          <div class="alt-sub">${a.totalTruk} truk · fill rata ${a.fillRata}% · selisih +${rupiah(a.totalBiaya-rekom.totalBiaya)}</div>
         </div>`).join('')}
     </div>` : ''}
 

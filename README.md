@@ -1,7 +1,3 @@
-Tentu. Aku sudah cek isi project `fleet_optimizer` yang kamu upload. Ini bukan sekadar script Python, tetapi **Fleet Space Optimizer** dengan web interface untuk optimasi penempatan barang ke dalam armada truk menggunakan **3D Bin Packing**, termasuk pemilihan kombinasi armada dan estimasi penghematan biaya.
-
-Aku buatkan README yang lebih cocok untuk **GitHub portfolio**, bukan README pendek seperti yang sekarang ada di project-mu.
-
 # 🚚 Fleet Space Optimizer
 
 An intelligent fleet and cargo loading optimization system designed to determine how goods can be efficiently packed into available trucks while considering **cargo dimensions, item weight, fleet capacity, truck availability, loading efficiency, and transportation cost**.
@@ -771,16 +767,3 @@ Interactive Visualization
 ```
 
 resulting in a decision-support tool for more efficient fleet utilization.
-
----
-
-# 👥 Team
-
-**Project:** Fleet Space Optimizer
-**Team:** Ambatublow
-
----
-
-## 📜 License
-
-This project is intended for educational, academic, and portfolio purposes.
